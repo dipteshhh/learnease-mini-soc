@@ -1,0 +1,12 @@
+{"event_id":"demo-01","timestamp":"2026-12-27T14:00:00Z","event_type":"signin_failed","outcome":"failure","account_id":"student-105","source_ip":"192.0.2.15"}
+{"event_id":"demo-02","timestamp":"2026-12-27T14:01:00Z","event_type":"signin_failed","outcome":"failure","account_id":"student-204","source_ip":"203.0.113.44"}
+{"event_id":"demo-03","timestamp":"2026-12-27T14:01:20Z","event_type":"signin_failed","outcome":"failure","account_id":"student-301","source_ip":"203.0.113.44"}
+{"event_id":"demo-04","timestamp":"2026-12-27T14:02:00Z","event_type":"signin_failed","outcome":"failure","account_id":"student-204","source_ip":"203.0.113.44"}
+{"event_id":"demo-05","timestamp":"2026-12-27T14:02:45Z","event_type":"signin_failed","outcome":"failure","account_id":"student-302","source_ip":"203.0.113.44"}
+{"event_id":"demo-06","timestamp":"2026-12-27T14:03:15Z","event_type":"signin_failed","outcome":"failure","account_id":"student-204","source_ip":"203.0.113.44"}
+{"event_id":"demo-07","timestamp":"2026-12-27T14:04:00Z","event_type":"signin_failed","outcome":"failure","account_id":"student-303","source_ip":"203.0.113.44"}
+{"event_id":"demo-08","timestamp":"2026-12-27T14:05:00Z","event_type":"signin_succeeded","outcome":"success","account_id":"student-204","source_ip":"203.0.113.44","session_id":"session-204-a"}
+{"event_id":"demo-09","timestamp":"2026-12-27T14:06:00Z","event_type":"signin_succeeded","outcome":"success","account_id":"student-106","source_ip":"192.0.2.16","session_id":"session-106-a"}
+{"event_id":"demo-10","timestamp":"2026-12-27T14:07:00Z","event_type":"account_email_changed","outcome":"success","account_id":"student-204","source_ip":"203.0.113.44","session_id":"session-204-a"}
+{"event_id":"demo-11","timestamp":"2026-12-27T14:08:00Z","event_type":"account_password_changed","outcome":"success","account_id":"student-106","source_ip":"192.0.2.16","session_id":"session-106-a"}
+{"event_id":"demo-12","timestamp":"2026-12-27T14:09:00Z","event_type":"account_password_changed","outcome":"success","account_id":"student-204","source_ip":"203.0.113.44","session_id":"session-204-a"}

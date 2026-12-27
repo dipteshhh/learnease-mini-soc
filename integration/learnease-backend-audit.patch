@@ -1,0 +1,489 @@
+diff --git a/backend/README.md b/backend/README.md
+index dfbc3c5..963ccef 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -87,3 +87,9 @@ Default local URL: `http://localhost:3001`
+ - `CORS_ORIGINS` (comma-separated allowlist; required in production)
+ - `LOG_LEVEL` (`debug`, `info`, `warn`, or `error`; default `info`)
+ - `TRUST_PROXY` (production only; accepts `true`, `false`, hop count, or IP/subnet string for reverse-proxy deployments)
++
++## Security audit events
++
++At `LOG_LEVEL=info`, the backend emits JSON records with message `LearnEase security audit`. The event context includes the time, recorded source IP, outcome, and opaque account and session identifiers when available. The events cover rejected Google credentials, successful sign-ins, verified email changes observed at sign-in, and completed account-data deletion.
++
++The source address follows Express's configured proxy trust. Verify the address through the deployed frontend and backend proxy chain before using source-based alerts. Account IDs are keyed to the session secret, so rotating that secret starts a new set of audit account identifiers.
+diff --git a/backend/src/db/sqlite.ts b/backend/src/db/sqlite.ts
+index 27765cf..c683155 100644
+--- a/backend/src/db/sqlite.ts
++++ b/backend/src/db/sqlite.ts
+@@ -256,6 +256,7 @@ export function initializeDatabase(): void {
+       id TEXT PRIMARY KEY,
+       email TEXT,
+       name TEXT,
++      last_verified_google_email TEXT,
+       created_at TEXT NOT NULL
+     );
+ 
+@@ -324,6 +325,9 @@ export function initializeDatabase(): void {
+     CREATE INDEX IF NOT EXISTS idx_checklist_document_id ON checklist_items(document_id);
+   `);
+ 
++  if (!hasColumn(db, "users", "last_verified_google_email")) {
++    db.exec("ALTER TABLE users ADD COLUMN last_verified_google_email TEXT;");
++  }
+   ensureDocumentFlowColumns(db);
+   ensureHomeworkDeadlineColumns(db);
+   ensureDocumentContentHashColumn(db);
+diff --git a/backend/src/lib/securityAudit.ts b/backend/src/lib/securityAudit.ts
+new file mode 100644
+index 0000000..af80175
+--- /dev/null
++++ b/backend/src/lib/securityAudit.ts
+@@ -0,0 +1,50 @@
++import { createHmac, randomUUID } from "node:crypto";
++import { isIP } from "node:net";
++import type { Request } from "express";
++import { logger } from "./logger.js";
++
++type SigninRejectionReason =
++  | "missing_credential"
++  | "invalid_google_token"
++  | "audience_mismatch"
++  | "expired_google_token"
++  | "invalid_google_identity"
++  | "email_not_verified";
++
++type SecurityAuditEvent =
++  | { type: "google_signin_rejected"; reason: SigninRejectionReason; userId?: string }
++  | {
++      type: "signin_succeeded" | "google_account_email_changed" | "account_data_deleted";
++      userId: string;
++      sessionId?: string;
++    };
++
++function opaqueAccountId(userId: string | undefined): string | null {
++  const secret = process.env.SESSION_SECRET?.trim();
++  if (!userId || !secret) return null;
++
++  return createHmac("sha256", secret)
++    .update("learnease/security-audit/account-id\0")
++    .update(userId)
++    .digest("hex");
++}
++
++function sourceIp(req: Request): string | null {
++  if (req.ip && isIP(req.ip)) return req.ip;
++  const peer = req.socket?.remoteAddress;
++  return peer && isIP(peer) ? peer : null;
++}
++
++export function recordSecurityAudit(req: Request, event: SecurityAuditEvent): void {
++  const rejected = event.type === "google_signin_rejected";
++  logger.info("LearnEase security audit", {
++    event_id: randomUUID(),
++    timestamp: new Date().toISOString(),
++    event_type: event.type,
++    outcome: rejected ? "failure" : "success",
++    source_ip: sourceIp(req),
++    account_id: opaqueAccountId(event.userId),
++    session_id: rejected ? null : (event.sessionId ?? null),
++    ...(rejected ? { reason: event.reason } : {}),
++  });
++}
+diff --git a/backend/src/middleware/auth.ts b/backend/src/middleware/auth.ts
+index 716b0db..b70be99 100644
+--- a/backend/src/middleware/auth.ts
++++ b/backend/src/middleware/auth.ts
+@@ -6,6 +6,7 @@ interface AuthContext {
+   userId: string;
+   email?: string;
+   name?: string;
++  sessionId?: string;
+ }
+ 
+ export interface AuthenticatedRequest extends Request {
+@@ -36,6 +37,7 @@ interface SessionPayload {
+     name?: string;
+   };
+   exp?: number;
++  sessionId?: string;
+ }
+ 
+ function verifySignedSession(
+@@ -79,7 +81,11 @@ function verifySignedSession(
+     }
+ 
+     const name = parsed.user?.name?.trim() || undefined;
+-    return { userId, email, name };
++    const sessionId = typeof parsed.sessionId === "string"
++      && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.sessionId)
++      ? parsed.sessionId
++      : undefined;
++    return sessionId ? { userId, email, name, sessionId } : { userId, email, name };
+   } catch {
+     return null;
+   }
+diff --git a/backend/src/routes/auth.ts b/backend/src/routes/auth.ts
+index 7ce3cec..7b79eee 100644
+--- a/backend/src/routes/auth.ts
++++ b/backend/src/routes/auth.ts
+@@ -1,7 +1,8 @@
+-import { createHmac } from "crypto";
++import { createHmac, randomUUID } from "crypto";
+ import type { Request, Response } from "express";
+ import { sendApiError } from "../lib/apiError.js";
+ import { logger } from "../lib/logger.js";
++import { recordSecurityAudit } from "../lib/securityAudit.js";
+ import type { AuthenticatedRequest } from "../middleware/auth.js";
+ import { upsertAuthenticatedUser } from "../store/memoryStore.js";
+ 
+@@ -17,6 +18,7 @@ interface SessionPayload {
+   };
+   iat: number;
+   exp: number;
++  sessionId: string;
+ }
+ 
+ interface GoogleTokenInfo {
+@@ -28,6 +30,8 @@ interface GoogleTokenInfo {
+   sub?: string;
+ }
+ 
++type GoogleTokenInfoResult = { tokenInfo: GoogleTokenInfo } | { status: number };
++
+ class AuthProviderError extends Error {
+   constructor(message: string) {
+     super(message);
+@@ -115,7 +119,7 @@ async function waitForBackoff(attempt: number): Promise<void> {
+   });
+ }
+ 
+-async function fetchGoogleTokenInfo(credential: string): Promise<GoogleTokenInfo | null> {
++async function fetchGoogleTokenInfo(credential: string): Promise<GoogleTokenInfoResult> {
+   const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`;
+   const timeoutMs = getGoogleTokenInfoTimeoutMs();
+   const maxRetries = getGoogleTokenInfoMaxRetries();
+@@ -127,14 +131,14 @@ async function fetchGoogleTokenInfo(credential: string): Promise<GoogleTokenInfo
+     try {
+       const response = await fetch(url, { signal: controller.signal });
+       if (!response.ok) {
+-        // Token is invalid or expired; retrying will not change this.
++        // Preserve the provider's client-error status for audit classification.
+         if (response.status >= 400 && response.status < 500) {
+-          return null;
++          return { status: response.status };
+         }
+ 
+         throw new AuthProviderError(`Google tokeninfo returned ${response.status}.`);
+       }
+-      return (await response.json()) as GoogleTokenInfo;
++      return { tokenInfo: (await response.json()) as GoogleTokenInfo };
+     } catch (error) {
+       const isProviderError =
+         isAbortError(error) ||
+@@ -174,6 +178,7 @@ export async function googleAuthHandler(req: Request, res: Response): Promise<vo
+   const body = req.body as GoogleAuthBody | undefined;
+   const credential = typeof body?.credential === "string" ? body.credential.trim() : "";
+   if (!credential) {
++    recordSecurityAudit(req, { type: "google_signin_rejected", reason: "missing_credential" });
+     sendApiError(res, 400, "MISSING_CREDENTIAL", "Missing Google credential token.");
+     return;
+   }
+@@ -193,13 +198,22 @@ export async function googleAuthHandler(req: Request, res: Response): Promise<vo
+   }
+ 
+   try {
+-    const tokenInfo = await fetchGoogleTokenInfo(credential);
+-    if (!tokenInfo) {
++    const providerResult = await fetchGoogleTokenInfo(credential);
++    if ("status" in providerResult) {
++      if (providerResult.status === 400 || providerResult.status === 401) {
++        recordSecurityAudit(req, { type: "google_signin_rejected", reason: "invalid_google_token" });
++      }
+       sendApiError(res, 401, "INVALID_GOOGLE_TOKEN", "Invalid Google token.");
+       return;
+     }
+ 
++    const { tokenInfo } = providerResult;
++    if (!tokenInfo) {
++      sendApiError(res, 401, "INVALID_GOOGLE_TOKEN", "Invalid Google token.");
++      return;
++    }
+     if (tokenInfo.aud?.trim() !== clientId) {
++      recordSecurityAudit(req, { type: "google_signin_rejected", reason: "audience_mismatch" });
+       sendApiError(res, 401, "INVALID_GOOGLE_TOKEN", "Google token audience mismatch.");
+       return;
+     }
+@@ -211,23 +225,27 @@ export async function googleAuthHandler(req: Request, res: Response): Promise<vo
+     const expSeconds = Number(tokenInfo.exp ?? "0");
+     const nowSeconds = Math.floor(Date.now() / 1000);
+     if (!Number.isFinite(expSeconds) || expSeconds <= nowSeconds) {
++      recordSecurityAudit(req, { type: "google_signin_rejected", reason: "expired_google_token", userId });
+       sendApiError(res, 401, "INVALID_GOOGLE_TOKEN", "Google token is expired.");
+       return;
+     }
+ 
+     if (!userId || !email) {
++      recordSecurityAudit(req, { type: "google_signin_rejected", reason: "invalid_google_identity", userId });
+       sendApiError(res, 401, "INVALID_GOOGLE_TOKEN", "Invalid Google token.");
+       return;
+     }
+ 
+     if (tokenInfo.email_verified !== "true") {
++      recordSecurityAudit(req, { type: "google_signin_rejected", reason: "email_not_verified", userId });
+       sendApiError(res, 401, "EMAIL_NOT_VERIFIED", "Google email is not verified.");
+       return;
+     }
+ 
+-    upsertAuthenticatedUser(userId, email, name);
++    const { emailChanged } = upsertAuthenticatedUser(userId, email, name);
+ 
+     const maxAgeSeconds = getSessionMaxAgeSeconds();
++    const sessionId = randomUUID();
+     const sessionPayload: SessionPayload = {
+       user: {
+         id: userId,
+@@ -236,6 +254,7 @@ export async function googleAuthHandler(req: Request, res: Response): Promise<vo
+       },
+       iat: nowSeconds,
+       exp: nowSeconds + maxAgeSeconds,
++      sessionId,
+     };
+ 
+     const sessionCookie = createSignedSession(sessionPayload);
+@@ -248,6 +267,10 @@ export async function googleAuthHandler(req: Request, res: Response): Promise<vo
+       path: "/",
+     });
+ 
++    recordSecurityAudit(req, { type: "signin_succeeded", userId, sessionId });
++    if (emailChanged) {
++      recordSecurityAudit(req, { type: "google_account_email_changed", userId, sessionId });
++    }
+     res.status(200).json({
+       user: {
+         id: userId,
+diff --git a/backend/src/routes/contract.ts b/backend/src/routes/contract.ts
+index d5ccbc7..edf61c8 100644
+--- a/backend/src/routes/contract.ts
++++ b/backend/src/routes/contract.ts
+@@ -2,6 +2,7 @@ import { Request, Response } from "express";
+ import { createHash, randomUUID } from "crypto";
+ import { sendApiError } from "../lib/apiError.js";
+ import { logger } from "../lib/logger.js";
++import { recordSecurityAudit } from "../lib/securityAudit.js";
+ import type { AuthenticatedRequest } from "../middleware/auth.js";
+ import { detectDocumentType } from "../services/documentDetector.js";
+ import { classifyWithLlm } from "../services/llmClassifier.js";
+@@ -1175,9 +1176,11 @@ export async function updateReminderOptInHandler(req: Request, res: Response): P
+   });
+ }
+ 
+-export async function deleteUserDataHandler(_req: Request, res: Response): Promise<void> {
+-  const userId = getUserId(_req);
++export async function deleteUserDataHandler(req: Request, res: Response): Promise<void> {
++  const userId = getUserId(req);
+   deleteDocumentsByUser(userId);
++  const auth = (req as AuthenticatedRequest).auth;
++  recordSecurityAudit(req, { type: "account_data_deleted", userId, sessionId: auth?.sessionId });
+   res.status(200).json({ success: true });
+ }
+ 
+diff --git a/backend/src/store/memoryStore.ts b/backend/src/store/memoryStore.ts
+index ae7efef..6f1beb3 100644
+--- a/backend/src/store/memoryStore.ts
++++ b/backend/src/store/memoryStore.ts
+@@ -301,8 +301,19 @@ function upsertUser(userId: string, email?: string, name?: string): void {
+   });
+ }
+ 
+-export function upsertAuthenticatedUser(userId: string, email: string, name?: string): void {
++const upsertGoogleUser = db.transaction((userId: string, email: string, name?: string) => {
++  const previous = db.prepare("SELECT last_verified_google_email FROM users WHERE id = ?")
++    .get(userId) as { last_verified_google_email: string | null } | undefined;
+   upsertUser(userId, email, name);
++  db.prepare("UPDATE users SET last_verified_google_email = ? WHERE id = ?").run(email, userId);
++  return {
++    emailChanged: previous?.last_verified_google_email != null
++      && previous.last_verified_google_email !== email,
++  };
++});
++
++export function upsertAuthenticatedUser(userId: string, email: string, name?: string): { emailChanged: boolean } {
++  return upsertGoogleUser.immediate(userId, email, name);
+ }
+ 
+ function upsertArtifact(
+diff --git a/backend/src/tests/securityAudit.test.ts b/backend/src/tests/securityAudit.test.ts
+new file mode 100644
+index 0000000..c232a36
+--- /dev/null
++++ b/backend/src/tests/securityAudit.test.ts
+@@ -0,0 +1,168 @@
++import assert from "node:assert/strict";
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { after, test } from "node:test";
++import type { Request, Response } from "express";
++import type { AuthenticatedRequest } from "../middleware/auth.js";
++
++const temp = mkdtempSync(path.join(tmpdir(), "learnease-security-audit-"));
++process.env.DATABASE_PATH = path.join(temp, "test.sqlite");
++process.env.ARTIFACTS_DIR = path.join(temp, "artifacts");
++process.env.FILE_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
++process.env.OPENAI_API_KEY = "test-audit-openai-key";
++process.env.GOOGLE_CLIENT_ID = "test-audit-client-id";
++process.env.GOOGLE_TOKENINFO_MAX_RETRIES = "0";
++process.env.SESSION_SECRET = "test-audit-session-secret";
++process.env.LOG_LEVEL = "info";
++
++const sqlite = await import("../db/sqlite.js");
++const db = sqlite.getDb();
++db.exec(`
++  CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, name TEXT, created_at TEXT NOT NULL);
++  INSERT INTO users VALUES ('provider-subject', 'old-record@example.test', NULL, CURRENT_TIMESTAMP);
++`);
++sqlite.initializeDatabase();
++
++const { logger } = await import("../lib/logger.js");
++const { requireAuth } = await import("../middleware/auth.js");
++const { googleAuthHandler } = await import("../routes/auth.js");
++const { deleteUserDataHandler } = await import("../routes/contract.js");
++
++after(() => {
++  sqlite.closeDatabase();
++  rmSync(temp, { recursive: true, force: true });
++});
++
++function makeResponse() {
++  const result = { status: 0, cookie: "" };
++  const response = {
++    status(code: number) {
++      result.status = code;
++      return this;
++    },
++    json() {
++      return this;
++    },
++    cookie(name: string, value: string) {
++      result.cookie = `${name}=${value}`;
++      return this;
++    },
++  } as unknown as Response;
++  return { result, response };
++}
++
++test("auth and user-data routes emit correlated audit events with no credential or email values", async (t) => {
++  const source = "203.0.113.42";
++  const initialSource = "198.51.100.22";
++  const subject = "provider-subject";
++  const initialEmail = "first-verified@example.test";
++  const changedEmail = "changed-verified@example.test";
++  const tokenInfo = {
++    aud: "test-audit-client-id",
++    sub: subject,
++    email: initialEmail,
++    email_verified: "true",
++    exp: String(Math.floor(Date.now() / 1000) + 3600),
++  };
++  const cases: Record<string, { status?: number; info?: Partial<typeof tokenInfo> }> = {
++    "mock-first-credential": {},
++    "mock-change-credential": { info: { email: changedEmail } },
++    "mock-invalid-credential": { status: 401 },
++    "mock-mismatch-credential": { info: { aud: "unrelated-client" } },
++    "mock-expired-credential": { info: { exp: "1" } },
++    "mock-unverified-credential": { info: { email_verified: "false" } },
++    "mock-quota-credential": { status: 429 },
++    "mock-outage-credential": { status: 503 },
++  };
++  t.mock.method(globalThis, "fetch", async (input: string) => {
++    const credential = new URL(input).searchParams.get("id_token") ?? "";
++    assert.ok(Object.hasOwn(cases, credential));
++    const { status = 200, info } = cases[credential];
++    return globalThis.Response.json({ ...tokenInfo, ...info }, { status });
++  });
++
++  const audit: Array<Record<string, unknown>> = [];
++  const info = logger.info;
++  t.mock.method(logger, "info", (message: string, context: Record<string, unknown>) => {
++    if (message === "LearnEase security audit") audit.push(context);
++    info(message, context);
++  });
++
++  async function signIn(credential?: string, ip = source) {
++    const request = { body: { credential }, ip } as Request;
++    const { result, response } = makeResponse();
++    await googleAuthHandler(request, response);
++    return result;
++  }
++
++  const first = await signIn("mock-first-credential", initialSource);
++  assert.equal(first.status, 200);
++  assert.deepEqual(audit.map((row) => row.event_type), ["signin_succeeded"]);
++
++  db.prepare("UPDATE users SET email = 'stale-document@example.test' WHERE id = ?").run(subject);
++  const repeat = await signIn("mock-first-credential", initialSource);
++  assert.equal(repeat.status, 200);
++  assert.notEqual(repeat.cookie, first.cookie);
++  assert.deepEqual(audit.map((row) => row.event_type), ["signin_succeeded", "signin_succeeded"]);
++
++  assert.equal((await signIn()).status, 400);
++  assert.equal((await signIn("mock-invalid-credential")).status, 401);
++  assert.equal((await signIn("mock-mismatch-credential")).status, 401);
++  assert.equal((await signIn("mock-expired-credential")).status, 401);
++  assert.equal((await signIn("mock-unverified-credential")).status, 401);
++  assert.equal((await signIn("mock-quota-credential")).status, 401);
++  assert.equal((await signIn("mock-outage-credential")).status, 500);
++
++  const identifiedAccount = audit[0].account_id;
++  assert.match(String(identifiedAccount), /^[a-f\d]{64}$/);
++  assert.deepEqual(audit.slice(2).map((row) => [row.reason, row.account_id]), [
++    ["missing_credential", null],
++    ["invalid_google_token", null],
++    ["audience_mismatch", null],
++    ["expired_google_token", identifiedAccount],
++    ["email_not_verified", identifiedAccount],
++  ]);
++  for (const row of audit.slice(2)) {
++    assert.equal(row.event_type, "google_signin_rejected");
++    assert.equal(row.outcome, "failure");
++    assert.equal(row.source_ip, source);
++    assert.equal(row.session_id, null);
++  }
++
++  const changed = await signIn("mock-change-credential");
++  assert.equal(changed.status, 200);
++  const deleteRequest = {
++    headers: { cookie: changed.cookie },
++    socket: { remoteAddress: source },
++  } as unknown as AuthenticatedRequest;
++  const deletion = makeResponse();
++  let accepted = false;
++  requireAuth(deleteRequest, deletion.response, () => { accepted = true; });
++  assert.ok(accepted);
++  await deleteUserDataHandler(deleteRequest, deletion.response);
++  assert.equal(deletion.result.status, 200);
++  assert.equal(db.prepare("SELECT 1 FROM users WHERE id = ?").get(subject), undefined);
++
++  const correlated = audit.slice(7);
++  assert.deepEqual(correlated.map((row) => row.event_type), [
++    "signin_succeeded", "google_account_email_changed", "account_data_deleted",
++  ]);
++  const sessionId = deleteRequest.auth.sessionId;
++  assert.match(String(sessionId), /^[a-f\d-]{36}$/);
++  assert.equal(new Set(audit.slice(0, 2).map((row) => row.session_id)).size, 2);
++  assert.notEqual(sessionId, audit[1].session_id);
++  for (const row of correlated) {
++    assert.equal(row.account_id, identifiedAccount);
++    assert.equal(row.session_id, sessionId);
++    assert.equal(row.source_ip, source);
++    assert.equal(row.outcome, "success");
++  }
++
++  assert.equal(new Set(audit.map((row) => row.event_id)).size, audit.length);
++  for (const row of audit) assert.match(String(row.timestamp), /^\d{4}-\d{2}-\d{2}T.*Z$/);
++  const serialized = JSON.stringify(audit);
++  for (const value of [subject, initialEmail, changedEmail, changed.cookie, ...Object.keys(cases)]) {
++    assert.equal(serialized.includes(value), false);
++  }
++});

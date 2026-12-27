@@ -1,0 +1,591 @@
+[
+  {
+    "name": "Account takeover sequence with normal background",
+    "events": [
+      {
+        "event_id": "demo-01",
+        "timestamp": "2026-12-27T14:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-105",
+        "source_ip": "192.0.2.15"
+      },
+      {
+        "event_id": "demo-02",
+        "timestamp": "2026-12-27T14:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-03",
+        "timestamp": "2026-12-27T14:01:20Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-301",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-04",
+        "timestamp": "2026-12-27T14:02:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-05",
+        "timestamp": "2026-12-27T14:02:45Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-302",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-06",
+        "timestamp": "2026-12-27T14:03:15Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-07",
+        "timestamp": "2026-12-27T14:04:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "student-303",
+        "source_ip": "203.0.113.44"
+      },
+      {
+        "event_id": "demo-08",
+        "timestamp": "2026-12-27T14:05:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44",
+        "session_id": "session-204-a"
+      },
+      {
+        "event_id": "demo-09",
+        "timestamp": "2026-12-27T14:06:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "student-106",
+        "source_ip": "192.0.2.16",
+        "session_id": "session-106-a"
+      },
+      {
+        "event_id": "demo-10",
+        "timestamp": "2026-12-27T14:07:00Z",
+        "event_type": "account_email_changed",
+        "outcome": "success",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44",
+        "session_id": "session-204-a"
+      },
+      {
+        "event_id": "demo-11",
+        "timestamp": "2026-12-27T14:08:00Z",
+        "event_type": "account_password_changed",
+        "outcome": "success",
+        "account_id": "student-106",
+        "source_ip": "192.0.2.16",
+        "session_id": "session-106-a"
+      },
+      {
+        "event_id": "demo-12",
+        "timestamp": "2026-12-27T14:09:00Z",
+        "event_type": "account_password_changed",
+        "outcome": "success",
+        "account_id": "student-204",
+        "source_ip": "203.0.113.44",
+        "session_id": "session-204-a"
+      }
+    ],
+    "expected": {
+      "password_spray": [
+        "demo-07"
+      ],
+      "success_after_failures": [
+        "demo-08"
+      ],
+      "suspected_account_takeover": [
+        "demo-10"
+      ]
+    }
+  },
+  {
+    "name": "Routine password typo followed by an account change",
+    "events": [
+      {
+        "event_id": "typo-01",
+        "timestamp": "2026-12-27T15:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.50"
+      },
+      {
+        "event_id": "typo-02",
+        "timestamp": "2026-12-27T15:01:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.50",
+        "session_id": "session-typo"
+      },
+      {
+        "event_id": "typo-03",
+        "timestamp": "2026-12-27T15:04:00Z",
+        "event_type": "account_email_changed",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.50",
+        "session_id": "session-typo"
+      }
+    ],
+    "expected": {
+      "password_spray": [],
+      "success_after_failures": [],
+      "suspected_account_takeover": []
+    }
+  },
+  {
+    "name": "Cross-account failures only, with the source rule rearmed after inactivity",
+    "events": [
+      {
+        "event_id": "broad-01",
+        "timestamp": "2026-12-27T15:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-02",
+        "timestamp": "2026-12-27T15:00:30Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-b",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-03",
+        "timestamp": "2026-12-27T15:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-c",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-04",
+        "timestamp": "2026-12-27T15:01:30Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-d",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-05",
+        "timestamp": "2026-12-27T15:02:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-e",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-06",
+        "timestamp": "2026-12-27T15:10:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-07",
+        "timestamp": "2026-12-27T15:10:30Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-b",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-08",
+        "timestamp": "2026-12-27T15:11:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-c",
+        "source_ip": "198.51.100.30"
+      },
+      {
+        "event_id": "broad-09",
+        "timestamp": "2026-12-27T15:11:30Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-d",
+        "source_ip": "198.51.100.30"
+      }
+    ],
+    "expected": {
+      "password_spray": [
+        "broad-04",
+        "broad-09"
+      ],
+      "success_after_failures": [],
+      "suspected_account_takeover": []
+    }
+  },
+  {
+    "name": "Source, account, and session isolation with failure streak reset",
+    "events": [
+      {
+        "event_id": "isolate-01",
+        "timestamp": "2026-12-27T15:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40"
+      },
+      {
+        "event_id": "isolate-02",
+        "timestamp": "2026-12-27T15:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40"
+      },
+      {
+        "event_id": "isolate-03",
+        "timestamp": "2026-12-27T15:02:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40"
+      },
+      {
+        "event_id": "isolate-04",
+        "timestamp": "2026-12-27T15:03:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-b",
+        "source_ip": "198.51.100.40",
+        "session_id": "session-b"
+      },
+      {
+        "event_id": "isolate-05",
+        "timestamp": "2026-12-27T15:04:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.41",
+        "session_id": "session-a-other"
+      },
+      {
+        "event_id": "isolate-06",
+        "timestamp": "2026-12-27T15:05:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40",
+        "session_id": "session-a-flagged"
+      },
+      {
+        "event_id": "isolate-07",
+        "timestamp": "2026-12-27T15:06:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40",
+        "session_id": "session-a-fresh"
+      },
+      {
+        "event_id": "isolate-08",
+        "timestamp": "2026-12-27T15:07:00Z",
+        "event_type": "account_email_changed",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.41",
+        "session_id": "session-a-other"
+      },
+      {
+        "event_id": "isolate-09",
+        "timestamp": "2026-12-27T15:08:00Z",
+        "event_type": "account_email_changed",
+        "outcome": "success",
+        "account_id": "test-student-b",
+        "source_ip": "198.51.100.40",
+        "session_id": "session-a-flagged"
+      },
+      {
+        "event_id": "isolate-10",
+        "timestamp": "2026-12-27T15:09:00Z",
+        "event_type": "account_password_changed",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "198.51.100.40",
+        "session_id": "session-a-fresh"
+      }
+    ],
+    "expected": {
+      "password_spray": [],
+      "success_after_failures": [
+        "isolate-06"
+      ],
+      "suspected_account_takeover": []
+    }
+  },
+  {
+    "name": "Events just outside each correlation window",
+    "events": [
+      {
+        "event_id": "expiry-01",
+        "timestamp": "2026-12-27T15:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.50"
+      },
+      {
+        "event_id": "expiry-02",
+        "timestamp": "2026-12-27T15:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-b",
+        "source_ip": "203.0.113.50"
+      },
+      {
+        "event_id": "expiry-03",
+        "timestamp": "2026-12-27T15:02:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-c",
+        "source_ip": "203.0.113.50"
+      },
+      {
+        "event_id": "expiry-04",
+        "timestamp": "2026-12-27T15:05:01Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-d",
+        "source_ip": "203.0.113.50"
+      },
+      {
+        "event_id": "expiry-05",
+        "timestamp": "2026-12-27T15:10:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.51"
+      },
+      {
+        "event_id": "expiry-06",
+        "timestamp": "2026-12-27T15:11:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.51"
+      },
+      {
+        "event_id": "expiry-07",
+        "timestamp": "2026-12-27T15:12:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.51"
+      },
+      {
+        "event_id": "expiry-08",
+        "timestamp": "2026-12-27T15:20:01Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.51",
+        "session_id": "session-expired-failure"
+      },
+      {
+        "event_id": "expiry-09",
+        "timestamp": "2026-12-27T15:25:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.52"
+      },
+      {
+        "event_id": "expiry-10",
+        "timestamp": "2026-12-27T15:26:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.52"
+      },
+      {
+        "event_id": "expiry-11",
+        "timestamp": "2026-12-27T15:27:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.52"
+      },
+      {
+        "event_id": "expiry-12",
+        "timestamp": "2026-12-27T15:28:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.52",
+        "session_id": "session-expired-change"
+      },
+      {
+        "event_id": "expiry-13",
+        "timestamp": "2026-12-27T15:43:01Z",
+        "event_type": "account_email_changed",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "203.0.113.52",
+        "session_id": "session-expired-change"
+      }
+    ],
+    "expected": {
+      "password_spray": [],
+      "success_after_failures": [
+        "expiry-12"
+      ],
+      "suspected_account_takeover": []
+    }
+  },
+  {
+    "name": "Inclusive window boundaries with out-of-order and duplicated input",
+    "events": [
+      {
+        "event_id": "window-08",
+        "timestamp": "2026-12-27T16:25:00Z",
+        "event_type": "account_password_changed",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60",
+        "session_id": "session-boundary"
+      },
+      {
+        "event_id": "window-02",
+        "timestamp": "2026-12-27T16:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-b",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-07",
+        "timestamp": "2026-12-27T16:10:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60",
+        "session_id": "session-boundary"
+      },
+      {
+        "event_id": "window-01",
+        "timestamp": "2026-12-27T16:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-06",
+        "timestamp": "2026-12-27T16:05:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-d",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-04",
+        "timestamp": "2026-12-27T16:03:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-03",
+        "timestamp": "2026-12-27T16:02:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-c",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-04",
+        "timestamp": "2026-12-27T16:03:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60"
+      },
+      {
+        "event_id": "window-05",
+        "timestamp": "2026-12-27T16:04:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.60"
+      }
+    ],
+    "expected": {
+      "password_spray": [
+        "window-06"
+      ],
+      "success_after_failures": [
+        "window-07"
+      ],
+      "suspected_account_takeover": [
+        "window-08"
+      ]
+    }
+  },
+  {
+    "name": "Duplicate failure must not count toward the sign-in threshold",
+    "events": [
+      {
+        "event_id": "duplicate-02",
+        "timestamp": "2026-12-27T17:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.70"
+      },
+      {
+        "event_id": "duplicate-03",
+        "timestamp": "2026-12-27T17:02:00Z",
+        "event_type": "signin_succeeded",
+        "outcome": "success",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.70",
+        "session_id": "session-duplicate"
+      },
+      {
+        "event_id": "duplicate-02",
+        "timestamp": "2026-12-27T17:01:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.70"
+      },
+      {
+        "event_id": "duplicate-01",
+        "timestamp": "2026-12-27T17:00:00Z",
+        "event_type": "signin_failed",
+        "outcome": "failure",
+        "account_id": "test-student-a",
+        "source_ip": "192.0.2.70"
+      }
+    ],
+    "expected": {
+      "password_spray": [],
+      "success_after_failures": [],
+      "suspected_account_takeover": []
+    }
+  }
+]
